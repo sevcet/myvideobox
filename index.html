@@ -76,9 +76,9 @@
 
 <script>
 const PAGES_BASE_URL = "https://sevcet.github.io/myvideobox/catalogs/";
-// Zameni svojim malim proxy/dispatch endpointom koji na serveru zove GitHub workflow_dispatch
-// (token ostaje u GitHub Actions Secrets / server env, nikad u HTML-u)
-const DISPATCH_PROXY_URL = "https://YOUR-DISPATCH-PROXY.example.com/publish";
+// Zameni svojim Cloudflare Worker URL-om, npr.:
+// const DISPATCH_PROXY_URL = "https://myvideobox-dispatcher.<nalog>.workers.dev";
+const DISPATCH_PROXY_URL = "https://YOUR-DISPATCH-PROXY.example.com";
 
 const SESSION_JSON_KEY = "myvideobox_json";
 const SESSION_NAME_KEY = "myvideobox_name";
@@ -131,7 +131,6 @@ function postaviStanjeDugmadi(aktivan) {
   document.getElementById("qrBtn").disabled = !aktivan;
 }
 
-// Vrati podatke dok je kartica otvorena
 const sacuvanJSON = sessionStorage.getItem(SESSION_JSON_KEY);
 if (sacuvanJSON) {
   gotovJSON = sacuvanJSON;
