@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>YouTube → JSON Generator</title>
+<style>
+  body { font-family: sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; }
+  label { display: block; margin-top: 14px; font-weight: bold; }
+  input { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }
+  input.nedostaje { border: 2px solid red; }
+  button { padding: 10px 24px; font-size: 16px; cursor: pointer; margin-top: 14px; margin-right: 8px; }
+  #dodaj { padding: 6px 14px; font-size: 20px; line-height: 1; }
+  .red { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .red input { margin-top: 0; }
+  .ukloni { padding: 6px 12px; cursor: pointer; font-size: 14px; }
+  #upozorenje { color: red; font-weight: bold; display: none; margin-top: 8px; }
+  pre { background: #f4f4f4; padding: 12px; overflow: auto; max-height: 320px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>🎬 YouTube → JSON Generator</h1>
+
+<label>Catalog Name: <input id="name" placeholder="Enter catalog name here"></label>
+<div id="upozorenje">⚠ Catalog Name is required!</div>
+<label>Genre: <input id="genre" placeholder="Enter genre here"></label>
+<label>Year: <input id="godina" type="number" placeholder="2027"></label>
+
+<label>YouTube Links:</label>
+<div id="linkovi"></div>
+<button id="dodaj" onclick="dodajPolje()">+</button>
+
+<br>
+<button onclick="napraviJSON()">Generate JSON</button>
+<button onclick="preuzmi()" id="dl" disabled>⬇ Download .json</button>
+
+<pre id="izlaz">JSON will appear here...</pre>
+
+<script>
+let gotovJSON = "";
+
+function dodajPolje(vrednost = "") {
+  const div = document.createElement("div");
+  div.className = "red";
+  div.innerHTML = `
+    <input type="text" class="yt-link" placeholder="https://www.youtube.com/watch?v=..." value="${vrednost}">
+    <button class="ukloni" onclick="this.parentElement.remove()">✕</button>
+  `;
+  document.getElementById("linkovi").appendChild(div);
+}
+
+// 5 praznih polja na početku
+for (let i = 0; i < 5; i++) dodajPolje();
+
+function izvuciVideoId(url) {
+  url = url.trim();
+  const m = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/)([\w-]{11})/);
+  if (m) return m[1];
+  const m2 = url.match(/^([\w-]{11})$/);
+  return m2 ? m2[1] : null;
+}
+
+async function napraviJSON() {
+  const namePolje = document.getElementById("name");
+  const name = namePolje.value.trim();
+  const upozorenje = document.getElementById("upozorenje");
+
+  // provera obaveznog polja
+  if (!name) {
+    namePolje.classList.add("nedostaje");
+    upozorenje.style.display = "block";
+    return;
+  }
+  namePolje.classList.remove("nedostaje");
+  upozorenje.style.display = "none";
+
+  const zanr = document.getElementById("genre").value.trim();
+  // ako korisnik ne upiše godinu, koristi se 2027
+  const godina = parseInt(document.getElementById("godina").value) || 2027;
+
+  const polja = document.querySelectorAll(".yt-link");
+
+  const items = [];
+  for (const polje of polja) {
+    const link = polje.value.trim();
+    if (!link) continue; // preskoči prazna polja
+    const id = izvuciVideoId(link);
+    if (!id) continue;
+
+    let naslov = "Video " + id;
+    try {
+      const r = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${id}&format=json`);
+      if (r.ok) naslov = (await r.json()).title;
+    } catch (e) {}
+
+    items.push({
+      id: String(items.length + 1),
+      title: naslov,
+      year: godina,
+      genre: zanr,
+      description: "",
+      imageUrl: `https://img.youtube.com/vi/${id}/0.jpg`,
+      videoId: id
+    });
+  }
+
+  const obj = { name, description: "", items };
+  gotovJSON = JSON.stringify(obj, null, 2);
+  document.getElementById("izlaz").textContent = gotovJSON;
+  document.getElementById("dl").disabled = items.length === 0;
+}
+
+function preuzmi() {
+  const name = document.getElementById("name").value.trim() || "catalog";
+  const blob = new Blob([gotovJSON], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name + ".json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+</script>
+</body>
+</html>
