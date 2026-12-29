@@ -18,7 +18,6 @@
   #status { margin-top: 10px; font-size: 14px; color: #333; min-height: 20px; }
   pre { background: #f4f4f4; padding: 12px; overflow: auto; max-height: 320px; border-radius: 6px; }
 
-  /* Pop-up modal za QR kod */
   .modal-backdrop {
     display: none;
     position: fixed;
@@ -33,7 +32,7 @@
     background: #fff;
     padding: 24px;
     border-radius: 10px;
-    max-width: 360px;
+    max-width: 380px;
     width: 92%;
     text-align: center;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
@@ -59,16 +58,15 @@
 <button type="button" onclick="napraviJSON()">Generate JSON</button>
 <button type="button" onclick="kopirajJSON()" id="copyBtn" disabled>📋 Copy JSON</button>
 <button type="button" onclick="preuzmi()" id="dl" disabled>⬇ Download .json</button>
-<button type="button" onclick="otvoriQRPopup()" id="qrBtn" disabled>📱 QR Code (2h)</button>
+<button type="button" onclick="objaviIPrikaziQR()" id="qrBtn" disabled>📱 Publish & QR</button>
 
 <div id="status"></div>
 <pre id="izlaz">JSON will appear here...</pre>
 
-<!-- Pop-up za QR kod -->
 <div id="qrModal" class="modal-backdrop" onclick="zatvoriQRBackdrop(event)">
   <div class="modal">
     <h3>Scan to download JSON</h3>
-    <div style="font-size:13px; color:#666;">Link expires in ~2 hours</div>
+    <div id="qrNote" style="font-size:13px; color:#666;"></div>
     <div id="qrcode"></div>
     <div id="qrLinkText" class="qr-link"></div>
     <button type="button" onclick="kopirajQRLink()">Copy Link</button>
@@ -77,8 +75,14 @@
 </div>
 
 <script>
-// Zameni svojim backend endpointom koji čuva JSON na 2h i vraća { "url": "https://.../file.json" }
-const TEMP_UPLOAD_URL = "https://YOUR-WORKER-OR-API.example.com/api/temp-json";
+const PAGES_BASE_URL = "https://sevcet.github.io/myvideobox/catalogs/";
+// Zameni svojim malim proxy/dispatch endpointom koji na serveru zove GitHub workflow_dispatch
+// (token ostaje u GitHub Actions Secrets / server env, nikad u HTML-u)
+const DISPATCH_PROXY_URL = "https://YOUR-DISPATCH-PROXY.example.com/publish";
+
+const SESSION_JSON_KEY = "myvideobox_json";
+const SESSION_NAME_KEY = "myvideobox_name";
+const SESSION_URL_KEY = "myvideobox_url";
 
 let gotovJSON = "";
 let zadnjiQRUrl = "";
@@ -119,6 +123,23 @@ function slugNaziv(naziv) {
     .trim()
     .replace(/[^a-z0-9-_]+/g, "-")
     .replace(/^-+|-+$/g, "") || "catalog";
+}
+
+function postaviStanjeDugmadi(aktivan) {
+  document.getElementById("copyBtn").disabled = !aktivan;
+  document.getElementById("dl").disabled = !aktivan;
+  document.getElementById("qrBtn").disabled = !aktivan;
+}
+
+// Vrati podatke dok je kartica otvorena
+const sacuvanJSON = sessionStorage.getItem(SESSION_JSON_KEY);
+if (sacuvanJSON) {
+  gotovJSON = sacuvanJSON;
+  zadnjiQRUrl = sessionStorage.getItem(SESSION_URL_KEY) || "";
+  const sacuvanoIme = sessionStorage.getItem(SESSION_NAME_KEY);
+  if (sacuvanoIme) document.getElementById("name").value = sacuvanoIme;
+  document.getElementById("izlaz").textContent = gotovJSON;
+  postaviStanjeDugmadi(true);
 }
 
 async function napraviJSON() {
@@ -166,12 +187,14 @@ async function napraviJSON() {
   const obj = { name, description: "", items };
   gotovJSON = JSON.stringify(obj, null, 2);
   zadnjiQRUrl = "";
-  document.getElementById("izlaz").textContent = gotovJSON;
 
+  sessionStorage.setItem(SESSION_JSON_KEY, gotovJSON);
+  sessionStorage.setItem(SESSION_NAME_KEY, name);
+  sessionStorage.removeItem(SESSION_URL_KEY);
+
+  document.getElementById("izlaz").textContent = gotovJSON;
   const imaStavki = items.length > 0;
-  document.getElementById("copyBtn").disabled = !imaStavki;
-  document.getElementById("dl").disabled = !imaStavki;
-  document.getElementById("qrBtn").disabled = !imaStavki;
+  postaviStanjeDugmadi(imaStavki);
   statusEl.textContent = imaStavki ? "" : "⚠ Nema validnih YouTube linkova.";
 }
 
@@ -192,30 +215,40 @@ function preuzmi() {
   URL.revokeObjectURL(a.href);
 }
 
-async function otvoriQRPopup() {
+async function objaviIPrikaziQR() {
   if (!gotovJSON) return;
   const statusEl = document.getElementById("status");
   const fileName = slugNaziv(document.getElementById("name").value) + ".json";
+  const expectedUrl = PAGES_BASE_URL + encodeURIComponent(fileName);
 
   if (!zadnjiQRUrl) {
-    statusEl.textContent = "⏳ Kreiram privremeni link (2h)...";
+    statusEl.textContent = "⏳ Pokrećem GitHub Action objavu...";
     try {
-      const res = await fetch(TEMP_UPLOAD_URL, {
+      const res = await fetch(DISPATCH_PROXY_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileName, ttlSeconds: 7200, data: JSON.parse(gotovJSON) })
+        body: JSON.stringify({
+          owner: "sevcet",
+          repo: "myvideobox",
+          workflow: "publish-catalog.yml",
+          ref: "main",
+          inputs: {
+            file_name: fileName,
+            json_content: gotovJSON
+          }
+        })
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      const payload = await res.json();
-      if (!payload.url) throw new Error("Nedostaje url u odgovoru");
-      zadnjiQRUrl = payload.url;
-      statusEl.textContent = "";
-    } catch (err) {
-      statusEl.textContent = "❌ Nije moguće napraviti privremeni link: proveri backend endpoint.";
+      zadnjiQRUrl = expectedUrl;
+      sessionStorage.setItem(SESSION_URL_KEY, zadnjiQRUrl);
+      statusEl.textContent = "✅ Workflow pokrenut. Fajl će biti dostupan čim GitHub Pages završi build.";
+    } catch (e) {
+      statusEl.textContent = "❌ Nije uspelo pokretanje workflow-a (proveri DISPATCH_PROXY_URL).";
       return;
     }
   }
 
+  document.getElementById("qrNote").textContent = "GitHub Pages URL (radi čim se završi deploy)";
   const qrBox = document.getElementById("qrcode");
   qrBox.innerHTML = "";
   new QRCode(qrBox, { text: zadnjiQRUrl, width: 220, height: 220 });
