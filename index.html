@@ -1,26 +1,45 @@
-HTML
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>YouTube → JSON + QR Generator</title>
+<title>YouTube → JSON Generator</title>
 <style>
-  body { font-family: sans-serif; max-width: 760px; margin: 40px auto; padding: 0 16px; }
+  body { font-family: sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; }
   label { display: block; margin-top: 14px; font-weight: bold; }
   input { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }
   input.nedostaje { border: 2px solid red; }
   button { padding: 10px 20px; font-size: 15px; cursor: pointer; margin-top: 14px; margin-right: 8px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
   #dodaj { padding: 6px 14px; font-size: 20px; line-height: 1; }
   .red { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
   .red input { margin-top: 0; }
   .ukloni { padding: 6px 12px; cursor: pointer; font-size: 14px; }
   #upozorenje { color: red; font-weight: bold; display: none; margin-top: 8px; }
-  .box { border: 1px solid #ddd; padding: 14px; border-radius: 8px; margin-top: 18px; background: #fafafa; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  pre { background: #f4f4f4; padding: 12px; overflow: auto; max-height: 280px; border-radius: 6px; }
-  #qr-wrap { margin-top: 16px; display: none; }
-  #qrcode { margin-top: 10px; }
-  #status { margin-top: 10px; font-weight: bold; }
+  #status { margin-top: 10px; font-size: 14px; color: #333; min-height: 20px; }
+  pre { background: #f4f4f4; padding: 12px; overflow: auto; max-height: 320px; border-radius: 6px; }
+
+  /* Pop-up modal za QR kod */
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: #fff;
+    padding: 24px;
+    border-radius: 10px;
+    max-width: 360px;
+    width: 92%;
+    text-align: center;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  }
+  #qrcode { display: flex; justify-content: center; margin: 16px 0; }
+  .qr-link { font-size: 12px; word-break: break-all; color: #444; margin-bottom: 12px; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
@@ -34,46 +53,35 @@ HTML
 
 <label>YouTube Links:</label>
 <div id="linkovi"></div>
-<button id="dodaj" onclick="dodajPolje()">+</button>
+<button id="dodaj" type="button" onclick="dodajPolje()">+</button>
 
 <br>
-<button onclick="napraviJSON()">Generate JSON</button>
-<button onclick="preuzmi()" id="dl" disabled>⬇ Download .json</button>
-<button onclick="objaviNaGitHub()" id="ghBtn" disabled>⬆ Upload to GitHub & QR</button>
+<button type="button" onclick="napraviJSON()">Generate JSON</button>
+<button type="button" onclick="kopirajJSON()" id="copyBtn" disabled>📋 Copy JSON</button>
+<button type="button" onclick="preuzmi()" id="dl" disabled>⬇ Download .json</button>
+<button type="button" onclick="otvoriQRPopup()" id="qrBtn" disabled>📱 QR Code (2h)</button>
 
 <div id="status"></div>
-
-<div class="box">
-  <strong>GitHub Settings (stored locally in browser)</strong>
-  <div class="grid2">
-    <label>Owner / Repo: <input id="ghRepo" value="sevcet/myvideobox"></label>
-    <label>Branch: <input id="ghBranch" value="main"></label>
-  </div>
-  <div class="grid2">
-    <label>Folder: <input id="ghFolder" value="catalogs"></label>
-    <label>Fine-grained Token: <input id="ghToken" type="password" placeholder="github_pat_..."></label>
-  </div>
-</div>
-
-<div id="qr-wrap" class="box">
-  <strong>Scan with phone to download JSON:</strong>
-  <div id="urlText" style="word-break:break-all; margin-top:6px; font-size:13px;"></div>
-  <div id="qrcode"></div>
-</div>
-
 <pre id="izlaz">JSON will appear here...</pre>
 
-<script>
-let gotovJSON = "";
+<!-- Pop-up za QR kod -->
+<div id="qrModal" class="modal-backdrop" onclick="zatvoriQRBackdrop(event)">
+  <div class="modal">
+    <h3>Scan to download JSON</h3>
+    <div style="font-size:13px; color:#666;">Link expires in ~2 hours</div>
+    <div id="qrcode"></div>
+    <div id="qrLinkText" class="qr-link"></div>
+    <button type="button" onclick="kopirajQRLink()">Copy Link</button>
+    <button type="button" onclick="zatvoriQRPopup()">Close</button>
+  </div>
+</div>
 
-// Učitaj sačuvana GitHub podešavanja
-for (const id of ["ghRepo", "ghBranch", "ghFolder", "ghToken"]) {
-  const saved = localStorage.getItem(id);
-  if (saved) document.getElementById(id).value = saved;
-  document.getElementById(id).addEventListener("change", (e) => {
-    localStorage.setItem(id, e.target.value.trim());
-  });
-}
+<script>
+// Zameni svojim backend endpointom koji čuva JSON na 2h i vraća { "url": "https://.../file.json" }
+const TEMP_UPLOAD_URL = "https://YOUR-WORKER-OR-API.example.com/api/temp-json";
+
+let gotovJSON = "";
+let zadnjiQRUrl = "";
 
 function dodajPolje(vrednost = "") {
   const div = document.createElement("div");
@@ -117,6 +125,7 @@ async function napraviJSON() {
   const namePolje = document.getElementById("name");
   const name = namePolje.value.trim();
   const upozorenje = document.getElementById("upozorenje");
+  const statusEl = document.getElementById("status");
 
   if (!name) {
     namePolje.classList.add("nedostaje");
@@ -156,13 +165,24 @@ async function napraviJSON() {
 
   const obj = { name, description: "", items };
   gotovJSON = JSON.stringify(obj, null, 2);
+  zadnjiQRUrl = "";
   document.getElementById("izlaz").textContent = gotovJSON;
+
   const imaStavki = items.length > 0;
+  document.getElementById("copyBtn").disabled = !imaStavki;
   document.getElementById("dl").disabled = !imaStavki;
-  document.getElementById("ghBtn").disabled = !imaStavki;
+  document.getElementById("qrBtn").disabled = !imaStavki;
+  statusEl.textContent = imaStavki ? "" : "⚠ Nema validnih YouTube linkova.";
+}
+
+async function kopirajJSON() {
+  if (!gotovJSON) return;
+  await navigator.clipboard.writeText(gotovJSON);
+  document.getElementById("status").textContent = "✅ JSON kopiran.";
 }
 
 function preuzmi() {
+  if (!gotovJSON) return;
   const fileName = slugNaziv(document.getElementById("name").value) + ".json";
   const blob = new Blob([gotovJSON], { type: "application/json" });
   const a = document.createElement("a");
@@ -172,72 +192,49 @@ function preuzmi() {
   URL.revokeObjectURL(a.href);
 }
 
-function utf8ToBase64(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
-}
-
-async function objaviNaGitHub() {
+async function otvoriQRPopup() {
+  if (!gotovJSON) return;
   const statusEl = document.getElementById("status");
-  const repoFull = document.getElementById("ghRepo").value.trim();
-  const branch = document.getElementById("ghBranch").value.trim() || "main";
-  const folder = document.getElementById("ghFolder").value.trim().replace(/^\/+|\/+$/g, "");
-  const token = document.getElementById("ghToken").value.trim();
-
-  if (!repoFull.includes("/") || !token) {
-    statusEl.textContent = "⚠ Unesi Owner/Repo i GitHub token.";
-    return;
-  }
-
-  const [owner, repo] = repoFull.split("/");
   const fileName = slugNaziv(document.getElementById("name").value) + ".json";
-  const path = folder ? `${folder}/${fileName}` : fileName;
-  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${path}`;
 
-  statusEl.textContent = "⏳ Uploading to GitHub...";
-
-  // Proveri da li fajl već postoji (treba sha za ažuriranje)
-  let sha;
-  const check = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
-  });
-  if (check.ok) {
-    const existing = await check.json();
-    sha = existing.sha;
+  if (!zadnjiQRUrl) {
+    statusEl.textContent = "⏳ Kreiram privremeni link (2h)...";
+    try {
+      const res = await fetch(TEMP_UPLOAD_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName, ttlSeconds: 7200, data: JSON.parse(gotovJSON) })
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const payload = await res.json();
+      if (!payload.url) throw new Error("Nedostaje url u odgovoru");
+      zadnjiQRUrl = payload.url;
+      statusEl.textContent = "";
+    } catch (err) {
+      statusEl.textContent = "❌ Nije moguće napraviti privremeni link: proveri backend endpoint.";
+      return;
+    }
   }
 
-  const res = await fetch(apiUrl, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      message: `Add/update ${fileName}`,
-      content: utf8ToBase64(gotovJSON),
-      branch,
-      ...(sha ? { sha } : {})
-    })
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    statusEl.textContent = `❌ GitHub greška: ${err.message || res.status}`;
-    return;
-  }
-
-  const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`;
-  statusEl.textContent = "✅ Uploaded! QR kod je spreman.";
-
-  const qrWrap = document.getElementById("qr-wrap");
   const qrBox = document.getElementById("qrcode");
   qrBox.innerHTML = "";
-  qrWrap.style.display = "block";
-  document.getElementById("urlText").textContent = rawUrl;
-  new QRCode(qrBox, { text: rawUrl, width: 220, height: 220 });
+  new QRCode(qrBox, { text: zadnjiQRUrl, width: 220, height: 220 });
+  document.getElementById("qrLinkText").textContent = zadnjiQRUrl;
+  document.getElementById("qrModal").classList.add("open");
+}
+
+function zatvoriQRPopup() {
+  document.getElementById("qrModal").classList.remove("open");
+}
+
+function zatvoriQRBackdrop(e) {
+  if (e.target.id === "qrModal") zatvoriQRPopup();
+}
+
+async function kopirajQRLink() {
+  if (!zadnjiQRUrl) return;
+  await navigator.clipboard.writeText(zadnjiQRUrl);
+  document.getElementById("status").textContent = "✅ Link kopiran.";
 }
 </script>
 </body>
